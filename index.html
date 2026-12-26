@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Driftmaster</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23231a26'/><path d='M6 24C10 10 18 8 27 8' stroke='%23ff6a3d' stroke-width='5' fill='none'/></svg>" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+
+    <div id="hud" hidden>
+      <div id="total"><b>0</b><span>Best combo <i>0</i></span></div>
+      <div id="combo">
+        <strong></strong>
+        <div><em></em><span></span></div>
+        <div id="link"><i></i></div>
+      </div>
+      <div id="count"></div>
+      <div id="message" role="status"></div>
+      <div id="clock">
+        <b>0:00.000</b>
+        <em></em>
+        <span>Last <i id="last">–</i></span>
+        <span>Best <i id="best">–</i></span>
+      </div>
+      <div id="dash">
+        <div id="speed">0</div>
+        <div><span id="gear">1</span><small>km/h</small></div>
+        <div id="revs"><i></i></div>
+      </div>
+      <div id="fps" hidden></div>
+    </div>
+
+    <main id="garage">
+      <h1>Driftmaster</h1>
+      <div id="modes" role="group" aria-label="Mode">
+        <button data-mode="drift">Drift</button>
+        <button data-mode="race">Race</button>
+      </div>
+      <p id="blurb"></p>
+      <form id="paint"></form>
+      <fieldset id="gearbox">
+        <legend>Gearbox</legend>
+        <div class="row">
+          <label><input type="radio" name="gearbox" value="auto" /><span class="chip">Automatic</span></label>
+          <label><input type="radio" name="gearbox" value="manual" /><span class="chip">Manual</span></label>
+        </div>
+      </fieldset>
+      <button id="drive">Drive</button>
+      <dl>
+        <div><dt>W A S D</dt><dd>or arrows</dd></div>
+        <div><dt>Space</dt><dd>handbrake</dd></div>
+        <div><dt>R</dt><dd>reset car</dd></div>
+        <div><dt>T</dt><dd>restart</dd></div>
+        <div><dt>E / Q</dt><dd>shift up / down</dd></div>
+        <div><dt>G</dt><dd>auto / manual</dd></div>
+        <div><dt>C</dt><dd>camera</dd></div>
+        <div><dt>M</dt><dd>sound</dd></div>
+        <div><dt>Esc</dt><dd>garage</dd></div>
+      </dl>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
