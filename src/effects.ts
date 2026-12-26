@@ -64,10 +64,14 @@ export class Smoke {
   }
 
   setTime(t: number) {
+    this.mesh.visible = t - this.newest < LIFE;
     this.uniforms.time.value = t;
   }
 
+  private newest = -100;
+
   puff(x: number, y: number, z: number, vx: number, vz: number, density: number, time: number) {
+    this.newest = time;
     const i = this.next;
     this.next = (i + 1) % PUFFS;
     this.birth.setXYZW(i, x, y + 0.05, z, time);
@@ -108,6 +112,7 @@ export class Skids {
         fragmentShader: `varying float a; void main() { gl_FragColor = vec4(0.035, 0.03, 0.04, a); }`,
       }),
     );
+    g.setDrawRange(0, 0);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 4;
   }
@@ -128,6 +133,8 @@ export class Skids {
     if (p.on && d < 3) {
       const i = this.next;
       this.next = (i + 1) % MARKS;
+      const range = this.mesh.geometry.drawRange;
+      range.count = Math.max(range.count, this.next ? this.next * 6 : MARKS * 6);
       const v = i * 4;
       this.pos.setXYZ(v, p.lx, p.y, p.lz);
       this.pos.setXYZ(v + 1, p.rx, p.y, p.rz);

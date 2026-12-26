@@ -130,6 +130,11 @@ export class Grass {
       const count = spots.length / 4;
       for (let k = 0; k < spots.length; k += 4) centre.add(new THREE.Vector3(spots[k], spots[k + 1], spots[k + 2]));
       centre.divideScalar(count);
+      // Shuffle, so that drawing only the first part thins the grass out evenly
+      for (let k = count - 1; k > 0; k--) {
+        const j = Math.floor(rnd() * (k + 1));
+        for (let v = 0; v < 4; v++) [spots[k * 4 + v], spots[j * 4 + v]] = [spots[j * 4 + v], spots[k * 4 + v]];
+      }
       const g = new THREE.InstancedBufferGeometry();
       g.setAttribute('position', tuft.position);
       g.setAttribute('normal', tuft.normal);
@@ -143,7 +148,17 @@ export class Grass {
     }
   }
 
+  /** Share of the blades to draw, 0..1. */
+  setDensity(density: number) {
+    this.group.visible = density > 0;
+    for (const mesh of this.group.children as THREE.Mesh[]) {
+      const g = mesh.geometry as THREE.InstancedBufferGeometry;
+      g.instanceCount = Math.floor(g.attributes.spot.count * density);
+    }
+  }
+
   update(camera: THREE.Vector3, time: number) {
+    if (!this.group.visible) return;
     this.time.value = time;
     for (const mesh of this.group.children as THREE.Mesh[]) {
       const { center, radius } = mesh.geometry.boundingSphere!;

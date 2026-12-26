@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Cockpit, EYE } from './cockpit';
 import type { CarState } from './physics';
 
 // The body is lofted from a few curves. Lamps, vents and shut lines are projected onto it, so they follow its shape.
@@ -403,7 +404,10 @@ export class CarModel {
   readonly root = new THREE.Group();
   /** See-through copy of the body for the best lap. */
   readonly ghost: THREE.Mesh;
-  private readonly body = new THREE.Group();
+  readonly body = new THREE.Group();
+  private readonly cockpit = new Cockpit();
+  private readonly glass: THREE.Mesh;
+  private readonly inside = { value: 0 };
   private readonly wheels: { hub: THREE.Group; spin: THREE.Mesh; side: number; front: boolean }[] = [];
   private readonly paint = new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide });
   private readonly color2 = { value: new THREE.Color() };
@@ -456,7 +460,7 @@ export class CarModel {
     const chrome = [
       new THREE.CylinderGeometry(0.058, 0.058, 0.2, 20, 1, true).rotateX(Math.PI / 2).translate(-0.52, 0.29, -2.2),
       new THREE.TorusGeometry(0.058, 0.007, 6, 20).translate(-0.52, 0.29, -2.3),
-      ...pair((k) => new THREE.SphereGeometry(1, 14, 8).scale(0.082, 0.047, 0.006).translate(k * 0.86, 1.0, 0.383)), // mirror glass
+      ...pair((k) => new THREE.SphereGeometry(1, 14, 8).scale(0.082, 0.047, 0.006).translate(k * 0.86, 1.0, 0.3735)), // mirror glass
       ...pair((k) => decal(frontView, k * 0.47, 0.557, 0.046, 0.04, 2, 0.012)), // lamp reflectors
       ...pair((k) => decal(frontView, k * 0.6, 0.557, 0.053, 0.041, 2, 0.012)),
     ];
@@ -476,10 +480,11 @@ export class CarModel {
       const mesh = new THREE.Mesh(g, m);
       mesh.castShadow = shadow;
       this.body.add(mesh);
+      return mesh;
     };
     const solid = (options: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, ...options });
     add(paintGeometry, this.paint, true);
-    add(merge([cabin.glass]), solid({ color: 0x0a0c12, roughness: 0.04, metalness: 0.55, envMapIntensity: 1.3 }), true);
+    this.glass = add(merge([cabin.glass]), solid({ color: 0x0a0c12, roughness: 0.04, metalness: 0.55, envMapIntensity: 1.3 }), true);
     add(merge(black), solid({ color: 0x0e0e11, roughness: 0.55 }));
     add(merge(chrome), solid({ color: 0xc8cad0, roughness: 0.18, metalness: 0.95 }));
     add(merge(lamps), solid({ color: 0xffffff, emissive: 0xffe9c8, emissiveIntensity: 1.1, roughness: 0.1 }));
@@ -491,12 +496,16 @@ export class CarModel {
     this.paint.onBeforeCompile = (shader) => {
       shader.uniforms.uColor2 = this.color2;
       shader.uniforms.uLivery = this.livery;
+      shader.uniforms.uInside = this.inside;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float part; varying float vPart; varying vec3 vObj; varying float vUp;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPart = part; vObj = position; vUp = normal.y;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform vec3 uColor2; uniform float uLivery; varying float vPart; varying vec3 vObj; varying float vUp;')
+        .replace('#include <common>', '#include <common>\nuniform vec3 uColor2; uniform float uLivery; uniform float uInside; varying float vPart; varying vec3 vObj; varying float vUp;')
         .replace('#include <color_fragment>', `
+          // The body shell is closed under the cabin: open it up for the cockpit, which also has its own pillars
+          if (uInside > 0.5 && vPart > 0.5 && vPart < 1.5) discard;
+          if (uInside > 0.5 && vPart < 0.5 && vUp > 0.3 && vObj.z < 0.8 && vObj.z > -1.75 && abs(vObj.x) < 0.77) discard;
           float second = 0.0;
           float isRoof = step(0.5, vPart) * step(vPart, 1.5);
           float isHood = step(vPart, 0.5) * step(0.8, vObj.z) * step(0.5, vUp) * step(abs(vObj.x), mix(0.6, 0.5, smoothstep(1.4, 1.98, vObj.z)));
@@ -505,7 +514,7 @@ export class CarModel {
           else if (uLivery > 1.5) second = isRoof;
           else if (uLivery > 0.5) second = step(abs(abs(vObj.x) - 0.17), 0.1);
           diffuseColor.rgb = mix(diffuseColor.rgb, uColor2, second);`)
-        .replace('#include <opaque_fragment>', 'if (!gl_FrontFacing) outgoingLight = vec3(0.008);\n#include <opaque_fragment>'); // inside of the shell
+        .replace('#include <opaque_fragment>', 'if (!gl_FrontFacing) outgoingLight = uInside > 0.5 ? vec3(0.022, 0.018, 0.026) : vec3(0.008);\n#include <opaque_fragment>'); // inside of the shell
     };
 
     const wheel = wheelGeometry();
@@ -523,6 +532,7 @@ export class CarModel {
         this.root.add(hub.add(flip.add(spin), new THREE.Mesh(caliper, caliperMaterial)));
         this.wheels.push({ hub, spin, side, front });
       }
+    this.body.add(this.cockpit.group);
     this.root.add(this.body, contactShadow());
 
     this.ghost = new THREE.Mesh(
@@ -546,6 +556,18 @@ export class CarModel {
     m.iridescenceIOR = 1.7;
   }
 
+  /** Shows the interior and lets the camera look out of the car. */
+  setInside(inside: boolean) {
+    this.inside.value = inside ? 1 : 0;
+    this.glass.visible = !inside;
+    this.cockpit.group.visible = inside;
+  }
+
+  /** Turns a point relative to the driver's eyes into world space. */
+  fromEyes(out: THREE.Vector3) {
+    return out.add(EYE).applyMatrix4(this.body.matrixWorld);
+  }
+
   /** firm: race suspension, less body movement. */
   update(s: CarState, braking: boolean, firm: boolean, dt: number) {
     this.frontSpin += (s.forward / WHEEL_R) * dt;
@@ -561,6 +583,7 @@ export class CarModel {
     this.pitchSpeed += (stiffness * (-s.ax * lean * 0.75 - this.pitch) - damping * this.pitchSpeed) * dt;
     this.pitch = clamp(this.pitch + this.pitchSpeed * dt, -0.05, 0.06);
     this.body.rotation.set(this.pitch, 0, this.roll);
+    this.cockpit.update(s);
     this.brakeLamp.emissiveIntensity = braking ? 2.6 : 0.4;
   }
 }

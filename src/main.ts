@@ -5,12 +5,14 @@ import { HANDLING, type Mode } from './cars';
 import { collideWalls } from './collide';
 import { Skids, Smoke } from './effects';
 import { setupGarage } from './garage';
+import { actionFor, type Action } from './keys';
 import { formatTime, LapTimer, PATH_RATE } from './lap';
 import { CarState, IDLE, REDLINE, STEP, shiftGear, stepCar, type Ground, type Input } from './physics';
 import { load, store } from './save';
 import { Score } from './score';
+import { setupSettings } from './settings';
 import { SUNSET_RING, Track } from './track';
-import { World } from './world';
+import { QUALITY, World } from './world';
 
 const $ = (selector: string) => document.querySelector(selector) as HTMLElement;
 
@@ -26,7 +28,7 @@ const track = new Track(SUNSET_RING);
 const renderer = new THREE.WebGLRenderer({ canvas: $('#view') as HTMLCanvasElement, antialias: true, powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
-let pixelRatio = Math.min(devicePixelRatio, 1.75);
+let sharpness = 1; // lowered automatically if the machine can't keep up
 
 const world = new World(renderer, track);
 const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 1500);
@@ -43,8 +45,10 @@ let score = new Score(save.best);
 let lap = new LapTimer(track.n);
 let audio: CarAudio | undefined;
 let driving = false;
+let paused = false;
+let redraw = false; // draw one frame while paused
 let countdown = 0;
-let view = 0;
+let grassy = 0; // eases in and out when leaving the road
 let sample = 0; // nearest centre-line sample
 let onRoad = true;
 let clock = 0;
@@ -73,6 +77,7 @@ function startSession() {
   shownMessage = 0;
   messageUntil = 0;
   goUntil = 0;
+  leftover = 0;
   ghostHint = START_SPOT;
   countdown = save.mode === 'race' ? 3 : 0;
   hud.count('');
@@ -80,9 +85,15 @@ function startSession() {
   lap.place(START_SPOT);
 }
 
+function restart() {
+  updateHud(); // saves a record set in this very moment
+  startSession();
+}
+
 function setDriving(on: boolean) {
   if (driving) updateHud(); // saves a record set in this very moment
   driving = on;
+  paused = false;
   canvas.classList.toggle('orbit', !on);
   $('#garage').hidden = on;
   $('#hud').hidden = !on;
@@ -94,6 +105,31 @@ function setDriving(on: boolean) {
   audio?.setActive(on);
   resize();
 }
+
+// --- Pause menu
+const pauseMenu = $('#pause') as HTMLDialogElement;
+function pause() {
+  if (!driving || paused) return;
+  paused = true;
+  keys.clear();
+  audio?.setActive(false);
+  pauseMenu.showModal();
+}
+// Closing the menu in any way resumes, unless a button already did something else
+pauseMenu.addEventListener('close', () => {
+  if (!paused) return;
+  paused = false;
+  audio?.setActive(true);
+});
+$('#resume').onclick = () => pauseMenu.close();
+$('#restart').onclick = () => {
+  restart();
+  pauseMenu.close();
+};
+$('#exit').onclick = () => {
+  setDriving(false);
+  pauseMenu.close();
+};
 
 // --- Settings
 const modeButtons = document.querySelectorAll<HTMLButtonElement>('#modes button');
@@ -119,28 +155,43 @@ gearboxOptions.forEach((o) => (o.onchange = () => setManual(o.value === 'manual'
 // --- Input
 const keys = new Set<string>();
 const input: Input = { throttle: 0, brake: 0, steer: 0, handbrake: false };
-const held = (a: string, b: string) => (keys.has(a) || keys.has(b) ? 1 : 0);
-addEventListener('keydown', (e) => {
-  if (e.metaKey) keys.clear(); // macOS never reports the release of keys held together with Cmd
-  if (!driving || e.metaKey || e.ctrlKey) return;
-  if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
-  if (e.repeat) return;
-  keys.add(e.code);
-  if (e.code === 'KeyR' && !countdown) {
+const held = (action: Action) => (keys.has(save.keys[action][0]) || keys.has(save.keys[action][1]) ? 1 : 0);
+const COMMANDS: Partial<Record<Action, () => void>> = {
+  reset: () => {
+    if (countdown) return;
     score.lose('Reset');
     placeCar(sample);
-  } else if (e.code === 'KeyT') startSession();
-  else if (e.code === 'KeyC') view = (view + 1) % 3;
-  else if (e.code === 'KeyG') setManual(!save.manual);
-  else if (save.manual && e.code === 'KeyE') shiftGear(car, handling, 1);
-  else if (save.manual && e.code === 'KeyQ') shiftGear(car, handling, -1);
-  else if (e.code === 'KeyM') audio?.toggleMute();
-  else if (e.code === 'KeyF') $('#fps').hidden = !$('#fps').hidden;
-  else if (e.code === 'Escape') setDriving(false);
+  },
+  restart,
+  camera: () => {
+    save.view = (save.view + 1) % 4;
+    camYaw = car.yaw; // the chase camera didn't follow while another view was on
+    store(save);
+  },
+  gearbox: () => setManual(!save.manual),
+  shiftUp: () => save.manual && shiftGear(car, handling, 1),
+  shiftDown: () => save.manual && shiftGear(car, handling, -1),
+  mute: () => audio?.toggleMute(),
+  fps: () => ($('#fps').hidden = !$('#fps').hidden),
+};
+addEventListener('keydown', (e) => {
+  if (e.metaKey) keys.clear(); // macOS never reports the release of keys held together with Cmd
+  if (!driving || paused || e.metaKey || e.ctrlKey) return;
+  if (e.code === 'Escape') {
+    e.preventDefault(); // or the same key press would close the menu again
+    pause();
+    return;
+  }
+  const action = actionFor(save.keys, e.code);
+  if (!action) return;
+  e.preventDefault();
+  keys.add(e.code); // also on repeat, so a key still held after a pause works again
+  if (e.repeat) return;
+  COMMANDS[action]?.();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
-document.addEventListener('visibilitychange', () => audio?.setActive(driving && !document.hidden));
+document.addEventListener('visibilitychange', () => document.hidden && pause());
 
 // Garage: drag to look around the car, scroll to zoom
 const orbit = { yaw: 0.72, pitch: 0.13, distance: 5.7, touched: false };
@@ -163,10 +214,10 @@ const garageSwing = () => Math.sin(clock * 0.22) * 0.55;
 
 // --- Simulation
 function step() {
-  input.throttle = held('KeyW', 'ArrowUp');
-  input.brake = held('KeyS', 'ArrowDown');
-  input.steer = held('KeyA', 'ArrowLeft') - held('KeyD', 'ArrowRight');
-  input.handbrake = keys.has('Space');
+  input.throttle = held('throttle');
+  input.brake = held('brake');
+  input.steer = held('left') - held('right');
+  input.handbrake = held('handbrake') === 1;
   if (countdown > 0) {
     // On the grid: the engine revs, the car waits
     countdown = Math.max(0, countdown - STEP);
@@ -247,7 +298,7 @@ function moveGhost() {
   const z = mix(1);
   track.probe(x, z, i ? ghostHint : START_SPOT);
   ghostHint = track.index;
-  stand(model.ghost, x, z, mix(2));
+  stand(model.ghost, x, z, path[i + 2] + wrap(path[i + 5] - path[i + 2]) * f);
   // Fade out when it would block the view
   const d = Math.hypot(x - car.x, z - car.z);
   (model.ghost.material as THREE.MeshBasicMaterial).opacity = 0.34 * Math.min(1, Math.max(0, (d - 1.5) / 5));
@@ -264,12 +315,25 @@ function moveCamera(yaw: number, dt: number) {
   const slope = (dx: number, dz: number) => p.y + track.gx * dx + track.gz * dz;
   shake *= Math.exp(-5 * dt);
   let lean = 0;
+  const view = save.view;
+  const inside = driving && view === 3;
+  model.setInside(inside);
+  camera.near = inside ? 0.06 : 0.3;
+  camera.up.copy(up);
   if (!driving) {
     const a = yaw + orbit.yaw + (orbit.touched ? 0 : garageSwing());
     const flat = Math.cos(orbit.pitch) * orbit.distance;
     eye.set(p.x + Math.sin(a) * flat, p.y + 0.6 + Math.sin(orbit.pitch) * orbit.distance, p.z + Math.cos(a) * flat);
     target.set(p.x, p.y + 0.6, p.z);
     camera.fov = 42;
+  } else if (inside) {
+    // The head stays with the car body and turns a little towards where the car is going
+    model.body.updateWorldMatrix(true, false);
+    const look = car.speed > 4 && car.forward > 0 ? THREE.MathUtils.clamp(car.drift * 0.45, -0.4, 0.4) : 0;
+    model.fromEyes(eye.set(0, 0, 0));
+    model.fromEyes(target.set(Math.sin(look) * 10, -0.7, Math.cos(look) * 10));
+    camera.up.set(0, 1, 0).transformDirection(model.body.matrixWorld);
+    camera.fov = 66 + Math.min(8, car.speed * 0.14);
   } else if (view === 2) {
     const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)];
     eye.set(p.x + sin * 0.55, slope(sin * 0.55, cos * 0.55) + 1.2, p.z + cos * 0.55);
@@ -287,9 +351,15 @@ function moveCamera(yaw: number, dt: number) {
     camera.fov = 60 + Math.min(20, car.speed * 0.36);
     lean = THREE.MathUtils.clamp(car.ay * (race ? 0.0016 : 0.003), -0.04, 0.04);
   }
-  const rumble = driving && !countdown ? shake * 0.14 + (onRoad ? Math.min(0.012, car.slide * 0.0008) + (car.speed / 70) ** 3 * 0.01 : Math.min(0.05, car.speed * 0.003)) : 0;
+  const calm = inside ? 0.25 : 1;
+  const rumble = driving && !countdown ? (shake * 0.07 + Math.min(0.006, car.slide * 0.0004) + (car.speed / 70) ** 3 * 0.006) * calm : 0;
   eye.x += Math.sin(clock * 71) * rumble;
   eye.y += Math.sin(clock * 83 + 1) * rumble;
+  // On grass the camera only sways slowly, like soft suspension on uneven ground
+  grassy += ((onRoad || !driving ? 0 : Math.min(1, car.speed / 20)) - grassy) * (1 - Math.exp(-4 * dt));
+  const sway = (Math.sin(clock * 7.3) + 0.6 * Math.sin(clock * 11.9 + 2)) * 0.009 * grassy * calm;
+  eye.y += sway;
+  target.y += sway;
   camera.position.copy(eye);
   camera.lookAt(target);
   camLean += (lean - camLean) * (1 - Math.exp(-5 * dt));
@@ -376,7 +446,9 @@ function updateHud() {
 function resize() {
   const w = innerWidth;
   const h = innerHeight;
+  const pixelRatio = Math.min(devicePixelRatio, QUALITY[save.quality].pixels) * sharpness;
   renderer.setPixelRatio(pixelRatio);
+  redraw = true;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   // Keep the car in the free space beside the garage panel
@@ -395,10 +467,12 @@ let slowSpells = 0;
 function frame(now: number) {
   const real = (now - lastTime) / 1000;
   lastTime = now;
-  const dt = Math.min(real, 0.05);
+  if (paused && !redraw) return; // the last picture stays on screen, the GPU can rest
+  redraw = false;
+  const dt = paused ? 0 : Math.min(real, 0.05);
   clock += dt;
 
-  if (driving) {
+  if (driving && !paused) {
     leftover += dt;
     while (leftover >= STEP) {
       step();
@@ -413,7 +487,7 @@ function frame(now: number) {
   track.probe(x, z, sample);
   stand(model.root, x, z, yaw);
   model.update(car, driving && input.brake > 0, save.mode === 'race', dt);
-  if (driving) {
+  if (driving && !paused) {
     emitEffects(dt);
     audio?.update(car, onRoad);
     hudTimer += dt;
@@ -429,17 +503,18 @@ function frame(now: number) {
   renderer.render(world.scene, camera);
 
   // Drop the resolution a little if this machine can't keep up
-  if (real < 0.1) {
+  if (real < 0.1 && !paused) {
     frameTime += real;
     if (++frames === 90) {
       const average = frameTime / frames;
-      hud.fps(`${Math.round(1 / average)} FPS, ${renderer.info.render.calls} draw calls, ${Math.round(renderer.info.render.triangles / 1000)}k triangles, ${pixelRatio.toFixed(2)}x`);
+      hud.fps(`${Math.round(1 / average)} FPS, ${renderer.info.render.calls} draw calls, ${Math.round(renderer.info.render.triangles / 1000)}k triangles, ${renderer.getPixelRatio().toFixed(2)}x`);
       // Only when it stays slow: a single hiccup or a 50 Hz screen is fine
       slowSpells = average > 1 / 47 ? slowSpells + 1 : 0;
-      if (slowSpells > 1 && pixelRatio > 0.8) {
+      if (slowSpells > 1 && sharpness > 0.55) {
         slowSpells = 0;
-        pixelRatio = Math.max(0.8, pixelRatio * 0.88);
+        sharpness *= 0.88;
         resize();
+        renderer.render(world.scene, camera); // resizing cleared the picture
       }
       frames = frameTime = 0;
     }
@@ -449,6 +524,14 @@ function frame(now: number) {
 $('#drive').onclick = () => setDriving(true);
 setupGarage(save, applyPaint);
 canvas.classList.add('orbit');
+function applyQuality() {
+  sharpness = 1;
+  world.setQuality(save.quality);
+  resize();
+}
+const openSettings = setupSettings(save, applyQuality);
+document.querySelectorAll<HTMLElement>('.settings').forEach((b) => (b.onclick = openSettings));
+applyQuality();
 setMode(save.mode);
 setManual(save.manual);
 applyPaint();

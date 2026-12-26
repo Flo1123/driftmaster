@@ -49,18 +49,35 @@
         </div>
       </fieldset>
       <button id="drive">Drive</button>
-      <dl>
-        <div><dt>W A S D</dt><dd>or arrows</dd></div>
-        <div><dt>Space</dt><dd>handbrake</dd></div>
-        <div><dt>R</dt><dd>reset car</dd></div>
-        <div><dt>T</dt><dd>restart</dd></div>
-        <div><dt>E / Q</dt><dd>shift up / down</dd></div>
-        <div><dt>G</dt><dd>auto / manual</dd></div>
-        <div><dt>C</dt><dd>camera</dd></div>
-        <div><dt>M</dt><dd>sound</dd></div>
-        <div><dt>Esc</dt><dd>garage</dd></div>
-      </dl>
+      <button class="settings">Settings and controls</button>
     </main>
+
+    <dialog id="pause" aria-label="Paused">
+      <h2>Paused</h2>
+      <button id="resume" autofocus>Resume</button>
+      <button id="restart">Restart</button>
+      <button class="settings">Settings and controls</button>
+      <button id="exit">Exit to garage</button>
+    </dialog>
+
+    <dialog id="settings" aria-label="Settings and controls">
+      <h2>Settings</h2>
+      <fieldset>
+        <legend>Quality</legend>
+        <div class="row">
+          <label><input type="radio" name="quality" value="low" /><span class="chip">Low</span></label>
+          <label><input type="radio" name="quality" value="medium" /><span class="chip">Medium</span></label>
+          <label><input type="radio" name="quality" value="high" /><span class="chip">High</span></label>
+        </div>
+      </fieldset>
+      <h3>Controls</h3>
+      <p>Click a key to change it. Escape cancels, Delete clears. A key that is already in use swaps places.</p>
+      <div id="keys"></div>
+      <div class="actions">
+        <button type="button" id="default-keys">Restore defaults</button>
+        <form method="dialog"><button id="done">Done</button></form>
+      </div>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

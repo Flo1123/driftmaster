@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Grass, grassTexture, patchiness, paved, vergeGeometry } from './grass';
+import type { Quality } from './save';
 import type { Track } from './track';
 
 const SUN = new THREE.Vector3(-0.62, 0.4, -0.55).normalize();
@@ -8,7 +9,13 @@ const HAZE = 0xf3b98c;
 const TERRAIN = 1100; // side length, m
 const CELLS = 150;
 const SHADOW_SPAN = 42;
-const SHADOW_MAP = 2048;
+const CELL = 380; // scenery is split into squares this big, so what is out of view isn't drawn
+
+export const QUALITY: Record<Quality, { pixels: number; shadows: number; grass: number }> = {
+  low: { pixels: 1, shadows: 0, grass: 0 },
+  medium: { pixels: 1.35, shadows: 1024, grass: 0.5 },
+  high: { pixels: 1.75, shadows: 2048, grass: 0.85 },
+};
 
 /** Small seeded random generator so the scenery is the same every visit. */
 function seeded(seed: number) {
@@ -84,6 +91,30 @@ function noiseTexture(base: [number, number, number], spread: number, size: numb
   return t;
 }
 
+/** Splits a mesh into map squares that share its vertices. */
+function splitCells(g: THREE.BufferGeometry) {
+  const p = g.attributes.position;
+  const count = g.index ? g.index.count : p.count;
+  const cells = new Map<string, number[]>();
+  const vertex = (i: number) => (g.index ? g.index.getX(i) : i);
+  for (let i = 0; i < count; i += 3) {
+    const [a, b, c] = [vertex(i), vertex(i + 1), vertex(i + 2)];
+    const key = `${Math.floor(p.getX(a) / CELL)},${Math.floor(p.getZ(a) / CELL)}`;
+    if (!cells.has(key)) cells.set(key, []);
+    cells.get(key)!.push(a, b, c);
+  }
+  return [...cells.values()].map((index) => {
+    const part = new THREE.BufferGeometry();
+    for (const name in g.attributes) part.setAttribute(name, g.attributes[name]);
+    part.setIndex(index);
+    const bounds = new THREE.Box3();
+    const v = new THREE.Vector3();
+    for (const i of index) bounds.expandByPoint(v.fromBufferAttribute(p, i));
+    part.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
+    return part;
+  });
+}
+
 /** Strip along the track between two sideways offsets and heights. */
 function ribbon(
   track: Track,
@@ -143,7 +174,6 @@ export class World {
 
     const sun = this.sunLight;
     sun.castShadow = true;
-    sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
     const cam = sun.shadow.camera;
     cam.left = cam.bottom = -SHADOW_SPAN;
     cam.right = cam.top = SHADOW_SPAN;
@@ -161,6 +191,18 @@ export class World {
     this.addHills();
   }
 
+  setQuality(quality: Quality) {
+    const { shadows, grass } = QUALITY[quality];
+    const { shadow } = this.sunLight;
+    this.sunLight.castShadow = shadows > 0;
+    if (shadows && shadow.mapSize.x !== shadows) {
+      shadow.mapSize.set(shadows, shadows);
+      shadow.map?.dispose();
+      shadow.map = null;
+    }
+    this.grass.setDensity(grass);
+  }
+
   /** Dims the ambient light while the car is in the tunnel. */
   setTunnel(inside: boolean, dt: number) {
     const k = 1 - Math.exp(-5 * dt);
@@ -173,7 +215,7 @@ export class World {
     this.grass.update(camera, time);
     this.sky.position.copy(camera);
     // Snap to whole shadow texels, otherwise shadow edges shimmer while driving
-    const texel = (SHADOW_SPAN * 2) / SHADOW_MAP;
+    const texel = (SHADOW_SPAN * 2) / this.sunLight.shadow.mapSize.x;
     const r = Math.round(car.dot(this.right) / texel) * texel;
     const u = Math.round(car.dot(this.up) / texel) * texel;
     const d = car.dot(SUN);
@@ -187,10 +229,12 @@ export class World {
     m.polygonOffset = true;
     m.polygonOffsetFactor = -layer;
     m.polygonOffsetUnits = -layer * 4;
-    const mesh = new THREE.Mesh(g, m);
-    mesh.receiveShadow = true;
-    mesh.renderOrder = layer;
-    this.scene.add(mesh);
+    for (const part of splitCells(g)) {
+      const mesh = new THREE.Mesh(part, m);
+      mesh.receiveShadow = true;
+      mesh.renderOrder = layer;
+      this.scene.add(mesh);
+    }
   }
 
   /** Natural terrain height. Follows the track nearby, rolls gently further away and never pokes through a road. */
@@ -341,9 +385,12 @@ export class World {
     }
 
     parts.forEach((g) => g.deleteAttribute('uv'));
-    const mesh = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
-    mesh.castShadow = mesh.receiveShadow = true;
-    this.scene.add(mesh);
+    const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    for (const part of splitCells(mergeGeometries(parts))) {
+      const mesh = new THREE.Mesh(part, material);
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.scene.add(mesh);
+    }
   }
 
   private addBridge(parts: THREE.BufferGeometry[]) {
@@ -475,16 +522,19 @@ export class World {
     const yAxis = new THREE.Vector3(0, 1, 0);
     const shade = new THREE.Color();
     [pine, round].forEach((g, type) => {
-      const mine = spots.filter((_, i) => (i % 3 === 0 ? 1 : 0) === type);
-      const mesh = new THREE.InstancedMesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), mine.length);
-      mine.forEach(([x, z], i) => {
-        const s = 0.9 + rnd() * 0.9;
-        m.compose(new THREE.Vector3(x, this.groundHeight(x, z) - 0.25, z), q.setFromAxisAngle(yAxis, rnd() * 6.28), new THREE.Vector3(s, s * (0.9 + rnd() * 0.3), s));
-        mesh.setMatrixAt(i, m);
-        mesh.setColorAt(i, shade.setScalar(0.8 + rnd() * 0.4));
-      });
-      mesh.castShadow = true;
-      this.scene.add(mesh);
+      const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+      const cells = Map.groupBy(spots.filter((_, i) => (i % 3 === 0 ? 1 : 0) === type), ([x, z]) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`);
+      for (const mine of cells.values()) {
+        const mesh = new THREE.InstancedMesh(g, material, mine.length);
+        mine.forEach(([x, z], i) => {
+          const s = 0.9 + rnd() * 0.9;
+          m.compose(new THREE.Vector3(x, this.groundHeight(x, z) - 0.25, z), q.setFromAxisAngle(yAxis, rnd() * 6.28), new THREE.Vector3(s, s * (0.9 + rnd() * 0.3), s));
+          mesh.setMatrixAt(i, m);
+          mesh.setColorAt(i, shade.setScalar(0.8 + rnd() * 0.4));
+        });
+        mesh.castShadow = true;
+        this.scene.add(mesh);
+      }
     });
   }
 

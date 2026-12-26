@@ -43,9 +43,6 @@ input:focus-visible + *, button:focus-visible, input[type='color']:focus-visible
 input[type='color'] { width: 30px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
 #drive { position: sticky; bottom: 0; padding: 10px; font-size: 28px; font-weight: 800; font-style: italic; border-radius: 6px; background: var(--hot); color: var(--ink); }
 #drive:hover { background: var(--amber); }
-dl { display: grid; grid-template-columns: auto auto; gap: 3px 14px; font-size: 15px; color: var(--muted); }
-dl div { display: flex; gap: 8px; }
-dt {  font-weight: 700; color: var(--cream); }
 
 #hud { position: fixed; inset: 0; pointer-events: none; font-variant-numeric: tabular-nums; text-shadow: 0 1px 8px rgb(35 26 38 / 0.65); }
 #total { position: absolute; top: 24px; left: 28px; }
@@ -78,3 +75,27 @@ dt {  font-weight: 700; color: var(--cream); }
 #clock span { display: block; font-size: 17px; }
 #clock i { display: inline-block; min-width: 76px; font-style: normal; font-weight: 700; }
 #count { position: absolute; top: 26%; width: 100%; text-align: center; font-size: 150px; line-height: 1; font-weight: 800; font-style: italic; }
+
+.settings { padding: 9px; font-size: 18px; font-weight: 600; border-radius: 6px; background: rgb(255 241 220 / 0.1); }
+.settings:hover { background: rgb(255 241 220 / 0.2); }
+
+dialog { margin: auto; padding: 26px 28px; border: 0; border-radius: 10px; color: var(--cream); background: rgb(35 26 38 / 0.96); }
+dialog::backdrop { background: rgb(35 26 38 / 0.55); }
+h2 { font-size: 40px; line-height: 1; font-weight: 800; font-style: italic; margin-bottom: 18px; }
+#pause { width: 320px; }
+#pause button { display: block; width: 100%; margin-top: 8px; padding: 11px 14px; font-size: 22px; font-weight: 700; text-align: left; border-radius: 6px; background: rgb(255 241 220 / 0.1); }
+#pause button:hover { background: rgb(255 241 220 / 0.2); }
+#pause #resume { background: var(--hot); color: var(--ink); }
+#pause #resume:hover { background: var(--amber); }
+#settings { width: 460px; max-height: 92vh; }
+h3 { margin-top: 18px; font-size: 24px; font-weight: 700; }
+#settings p { margin: 4px 0 10px; font-size: 16px; color: var(--muted); }
+#keys div { display: grid; grid-template-columns: 1fr 104px 104px; gap: 6px; align-items: center; padding: 3px 0; font-size: 18px; }
+#keys button { padding: 4px 6px; font-size: 17px; font-weight: 600; border-radius: 5px; background: rgb(255 241 220 / 0.1); white-space: nowrap; }
+#keys button:hover { background: rgb(255 241 220 / 0.2); }
+#keys button.waiting { background: var(--amber); color: var(--ink); }
+.actions { position: sticky; bottom: -26px; display: flex; justify-content: space-between; margin: 10px 0 -26px; padding: 12px 0 22px; background: rgb(35 26 38); }
+.actions button { padding: 9px 16px; font-size: 18px; font-weight: 700; border-radius: 6px; background: rgb(255 241 220 / 0.1); }
+.actions button:hover { background: rgb(255 241 220 / 0.2); }
+#done { background: var(--hot); color: var(--ink); }
+#done:hover { background: var(--amber); }

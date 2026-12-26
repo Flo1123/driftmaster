@@ -9,6 +9,7 @@ export class CarAudio {
   private readonly wind = this.ctx.createGain();
   private engine?: AudioWorkletNode;
   private muted = false;
+  private active = false;
 
   constructor() {
     const { ctx } = this;
@@ -77,7 +78,10 @@ export class CarAudio {
   }
 
   setActive(active: boolean) {
+    this.active = active;
     if (active) this.ctx.resume();
+    // Once faded out, stop the audio thread instead of synthesising silence
+    else setTimeout(() => !this.active && this.ctx.suspend(), 500);
     this.master.gain.setTargetAtTime(active && !this.muted ? 0.6 : 0, this.ctx.currentTime, 0.08);
   }
 

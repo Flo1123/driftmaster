@@ -13,20 +13,22 @@ npm run build    # production build in dist/
 
 ## Controls
 
+These are the defaults. Change them under **Settings and controls**, in the garage or the pause menu; every action can have two keys.
+
 | Key | Action |
 |---|---|
-| W A S D / arrows | Drive |
+| Arrows / W A S D | Drive |
 | Space | Handbrake |
 | E / Q | Shift up / down (manual gearbox) |
 | G | Automatic / manual |
 | R | Reset the car |
 | T | Restart the session |
-| C | Camera |
+| C | Camera: near, far, hood, cockpit |
 | M | Sound |
 | F | FPS display |
-| Esc | Garage |
+| Esc | Pause menu (can't be changed) |
 
-In the garage, drag to look around the car and scroll to zoom. Paint, settings and records are saved in the browser.
+In the garage, drag to look around the car and scroll to zoom. Paint, settings and records are saved in the browser. If the game runs slowly, choose a lower quality in the settings.
 
 ## Where things are
 
@@ -37,6 +39,8 @@ In the garage, drag to look around the car and scroll to zoom. Paint, settings a
 | `src/physics.ts` | Tires, engine, gearbox, weight transfer (120 steps per second) |
 | `src/lap.ts`, `src/score.ts` | Lap timing and drift scoring |
 | `src/carModel.ts` | Car body, wheels and paint |
-| `src/world.ts`, `src/grass.ts` | Scenery, light and grass |
+| `src/cockpit.ts` | Interior for the cockpit camera |
+| `src/world.ts`, `src/grass.ts` | Scenery, light, grass and the quality levels |
+| `src/keys.ts`, `src/settings.ts` | Key bindings and the settings window |
 | `src/engine-worklet.js`, `src/audio.ts` | Engine, tire and wind sound |
 | `src/main.ts` | Game loop, input, camera and HUD |
