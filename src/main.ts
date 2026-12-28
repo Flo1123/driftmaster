@@ -2,16 +2,17 @@ import * as THREE from 'three';
 import { CarAudio } from './audio';
 import { CarModel } from './carModel';
 import { HANDLING, type Mode } from './cars';
-import { collideWalls } from './collide';
-import { Skids, Smoke } from './effects';
+import { collideCars, collideWalls } from './collide';
+import { Skids, Smoke, Snow } from './effects';
 import { setupGarage } from './garage';
 import { actionFor, type Action } from './keys';
 import { formatTime, LapTimer, PATH_RATE } from './lap';
-import { CarState, IDLE, REDLINE, STEP, shiftGear, stepCar, type Ground, type Input } from './physics';
+import { gridSlot, Opponent, OPPONENTS, Plan, type Racer } from './opponents';
+import { CarState, IDLE, REDLINE, STEP, shiftGear, stepCar, type Input } from './physics';
 import { load, store } from './save';
 import { Score } from './score';
 import { setupSettings } from './settings';
-import { SUNSET_RING, Track } from './track';
+import { Track, TRACKS } from './track';
 import { QUALITY, World } from './world';
 
 const $ = (selector: string) => document.querySelector(selector) as HTMLElement;
@@ -23,8 +24,16 @@ const BLURB: Record<Mode, string> = {
   race: 'Slick tires and downforce. Brake late, hit the apex, beat your ghost.',
 };
 
-const save = load(SUNSET_RING.name);
-const track = new Track(SUNSET_RING);
+/** Paint of the opponents, from the front of the grid to the back. */
+const RIVALS = [
+  { name: 'Red', color: '#c4161c', color2: '#f2eee6' },
+  { name: 'Blue', color: '#2f55b8', color2: '#f2b01e' },
+  { name: 'Green', color: '#1f7a4c', color2: '#f2eee6' },
+];
+
+const save = load(TRACKS.map((t) => t.name));
+const track = new Track(TRACKS.find((t) => t.name === save.track)!);
+const records = save.records[save.track];
 const renderer = new THREE.WebGLRenderer({ canvas: $('#view') as HTMLCanvasElement, antialias: true, powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
@@ -34,14 +43,15 @@ const world = new World(renderer, track);
 const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 1500);
 const smoke = new Smoke();
 const skids = new Skids();
+const snow = track.spec.winter ? new Snow() : undefined;
+if (snow) world.scene.add(snow.mesh);
 const model = new CarModel();
 world.scene.add(smoke.mesh, skids.mesh, model.root, model.ghost);
 
 const car = new CarState();
-const ground: Ground = { grip: 1, gx: 0, gz: 0, load: 1 };
 const prev = { x: 0, z: 0, yaw: 0 };
 let handling = HANDLING[save.mode];
-let score = new Score(save.best);
+let score = new Score(records.best);
 let lap = new LapTimer(track.n);
 let audio: CarAudio | undefined;
 let driving = false;
@@ -51,6 +61,7 @@ let countdown = 0;
 let grassy = 0; // eases in and out when leaving the road
 let sample = 0; // nearest centre-line sample
 let onRoad = true;
+let onIce = false;
 let clock = 0;
 let shake = 0;
 
@@ -59,10 +70,11 @@ function applyPaint() {
   smoke.setColor(save.paint.smoke);
 }
 
-function placeCar(i: number) {
-  car.reset(track.x[i], track.z[i], track.yaw[i]);
+function placeCar(i: number, offset = 0) {
+  car.reset(track.x[i] + Math.cos(track.yaw[i]) * offset, track.z[i] - Math.sin(track.yaw[i]) * offset, track.yaw[i]);
   sample = i;
   onRoad = true;
+  onIce = false;
   prev.x = car.x;
   prev.z = car.z;
   prev.yaw = car.yaw;
@@ -71,8 +83,8 @@ function placeCar(i: number) {
 
 /** Puts the car on the start line with a fresh score and clock. */
 function startSession() {
-  score = new Score(save.best);
-  lap = new LapTimer(track.n, save.laps[save.mode]);
+  score = new Score(records.best);
+  lap = new LapTimer(track.n, records.laps[save.mode]);
   shownLaps = 0;
   shownMessage = 0;
   messageUntil = 0;
@@ -81,9 +93,90 @@ function startSession() {
   ghostHint = START_SPOT;
   countdown = save.mode === 'race' ? 3 : 0;
   hud.count('');
-  placeCar(START_SPOT);
-  lap.place(START_SPOT);
+  skids.clear();
+  raceTime = 0;
+  setOpponents();
+  const start = opponents.length ? gridSlot(track, OPPONENTS) : { sample: START_SPOT, offset: 0 };
+  placeCar(start.sample, start.offset);
+  lap.place(start.sample);
+  me.offset = start.offset;
+  me.distance = lap.progress;
 }
+
+// --- Opponents
+const opponentModels: CarModel[] = [];
+let opponents: Opponent[] = [];
+let raceTime = 0;
+const me: Racer = { car, offset: 0, distance: 0 };
+
+/** Puts the opponents on the grid, or takes them away. */
+function setOpponents() {
+  opponents = [];
+  if (driving && save.mode === 'race' && save.opponents !== 'off') {
+    const plan = new Plan(track, save.opponents);
+    opponents = RIVALS.map((_, i) => new Opponent(track, plan, i));
+    if (!opponentModels.length)
+      for (const { color, color2 } of RIVALS) {
+        const m = new CarModel();
+        m.setPaint({ color, color2, finish: 'gloss', livery: 'stripes', smoke: '' });
+        m.setInside(false);
+        world.scene.add(m.root);
+        opponentModels.push(m);
+      }
+  }
+  opponentModels.forEach((m) => (m.root.visible = opponents.length > 0));
+}
+
+const place = () => 1 + opponents.filter((o) => o.finish || o.distance >= me.distance).length;
+
+function moveOpponents(f: number, dt: number) {
+  opponents.forEach((o, i) => {
+    const x = o.prev.x + (o.car.x - o.prev.x) * f;
+    const z = o.prev.z + (o.car.z - o.prev.z) * f;
+    track.probe(x, z, o.sample);
+    stand(opponentModels[i].root, x, z, o.prev.yaw + (o.car.yaw - o.prev.yaw) * f);
+    opponentModels[i].update(o.car, o.input.brake > 0, true, dt);
+  });
+}
+
+const resultBox = $('#result') as HTMLDialogElement;
+function finishRace() {
+  const mine = place();
+  const rows = opponents.map((o, i) => ({
+    name: RIVALS[i].name,
+    order: o.finish || 1e6 - o.distance,
+    result: o.finish ? formatTime(o.finish) : `${Math.round(((me.distance - o.distance) * track.length) / track.n)} m behind`,
+    you: false,
+  }));
+  rows.push({ name: 'You', order: raceTime, result: formatTime(raceTime), you: true });
+  rows.sort((a, b) => a.order - b.order);
+  $('#result h2').textContent = mine === 1 ? 'You won' : `You finished ${mine}${mine === 2 ? 'nd' : mine === 3 ? 'rd' : 'th'}`;
+  $('#result ol').replaceChildren(
+    ...rows.map(({ name, result, you }, i) => {
+      const row = document.createElement('li');
+      row.classList.toggle('you', you);
+      row.append(...[String(i + 1), name, result].map((t) => Object.assign(document.createElement('span'), { textContent: t })));
+      return row;
+    }),
+  );
+  updateHud(); // saves a lap record set on the last lap
+  paused = true;
+  keys.clear();
+  audio?.setActive(false);
+  resultBox.showModal();
+}
+// Closing the result in any way starts the next race, unless the button already left for the garage
+resultBox.addEventListener('close', () => {
+  if (!paused) return;
+  paused = false;
+  audio?.setActive(true);
+  restart();
+});
+$('#again').onclick = () => resultBox.close();
+$('#leave').onclick = () => {
+  setDriving(false);
+  resultBox.close();
+};
 
 function restart() {
   updateHud(); // saves a record set in this very moment
@@ -101,7 +194,10 @@ function setDriving(on: boolean) {
   if (on) {
     audio ??= new CarAudio();
     startSession();
-  } else placeCar(GARAGE_SPOT);
+  } else {
+    setOpponents();
+    placeCar(GARAGE_SPOT);
+  }
   audio?.setActive(on);
   resize();
 }
@@ -140,9 +236,41 @@ function setMode(mode: Mode) {
   $('#blurb').textContent = BLURB[mode];
   $('#drive').textContent = mode === 'race' ? 'Race' : 'Drift';
   $('#total').hidden = $('#combo').hidden = mode === 'race';
+  $('#opponents').hidden = mode !== 'race';
+  showRaceOptions();
   store(save);
 }
 modeButtons.forEach((b) => (b.onclick = () => setMode(b.dataset.mode as Mode)));
+
+function showRaceOptions() {
+  const versus = save.mode === 'race' && save.opponents !== 'off';
+  $('#laps').hidden = $('#place').hidden = !versus;
+}
+document.querySelectorAll<HTMLInputElement>('#opponents input').forEach((o) => {
+  o.checked = o.value === save.opponents;
+  o.onchange = () => {
+    save.opponents = o.value as typeof save.opponents;
+    store(save);
+    showRaceOptions();
+  };
+});
+document.querySelectorAll<HTMLInputElement>('#laps input').forEach((o) => {
+  o.checked = Number(o.value) === save.raceLaps;
+  o.onchange = () => {
+    save.raceLaps = Number(o.value);
+    store(save);
+  };
+});
+$('#tracks .row').innerHTML = TRACKS.map((t) => `<label><input type="radio" name="track" value="${t.name}" /><span class="chip">${t.title}</span></label>`).join('');
+$('#tracks p').textContent = track.spec.blurb;
+document.querySelectorAll<HTMLInputElement>('#tracks input').forEach((o) => {
+  o.checked = o.value === save.track;
+  o.onchange = () => {
+    save.track = o.value;
+    store(save);
+    location.reload(); // the whole world is built for one track
+  };
+});
 
 const gearboxOptions = document.querySelectorAll<HTMLInputElement>('#gearbox input');
 function setManual(on: boolean) {
@@ -230,15 +358,31 @@ function step() {
   prev.z = car.z;
   prev.yaw = car.yaw;
   track.probe(car.x, car.z, sample);
-  ground.gx = track.gx;
-  ground.gz = track.gz;
-  ground.load = track.load(car.speed);
-  ground.grip = onRoad ? 1 : 0.68;
-  stepCar(car, handling, input, ground);
-  const impact = collideWalls(car, handling, track, sample);
+  stepCar(car, handling, input, track.ground(car.speed));
+  let impact = 0;
+  if (opponents.length) {
+    raceTime += STEP;
+    const everyone = [me, ...opponents];
+    opponents.forEach((o) => {
+      o.step(everyone);
+      if (!o.finish && o.distance >= track.n * save.raceLaps) o.finish = raceTime;
+    });
+    everyone.forEach((a, i) =>
+      everyone.slice(i + 1).forEach((b) => {
+        // Not when one is on a bridge above the other
+        const apart = Math.abs(a.distance - b.distance) % track.n;
+        if (Math.min(apart, track.n - apart) > 10) return;
+        const hit = collideCars(a.car, b.car, handling);
+        if (a === me) impact = Math.max(impact, hit);
+      }),
+    );
+  }
+  impact = Math.max(impact, collideWalls(car, handling, track, sample));
   track.probe(car.x, car.z, sample);
   sample = track.index;
-  onRoad = Math.abs(track.offset) < track.spec.halfWidth + 1;
+  const { rough, icy } = track.ground(car.speed);
+  onRoad = !rough;
+  onIce = icy;
   if (impact > 1) shake = Math.min(1, shake + impact * 0.08);
 
   if (save.mode === 'drift') {
@@ -246,16 +390,21 @@ function step() {
     score.update(car, onRoad, STEP);
   } else if (Math.abs(track.offset) > track.spec.halfWidth + 2 && lap.progress > 0) lap.valid = false; // all wheels off
   lap.update((sample + track.along + track.n) % track.n, car.x, car.z, car.yaw, STEP);
+  me.offset = track.offset;
+  me.distance = lap.finished * track.n + lap.progress;
+  if (opponents.length && lap.finished >= save.raceLaps) finishRace();
 }
 
 let puffDebt = 0;
 function emitEffects(dt: number) {
   const sin = Math.sin(car.yaw);
   const cos = Math.cos(car.yaw);
-  const sliding = onRoad && !countdown ? Math.min(1, Math.max(0, (car.slide - 3.5) / 9)) : 0;
+  const sliding = onRoad && !onIce && !countdown ? Math.min(1, Math.max(0, (car.slide - 3.5) / 9)) : 0;
   puffDebt = sliding ? puffDebt + dt * (30 + 130 * sliding) : 0;
   const count = Math.min(3, Math.floor(puffDebt / 2)); // per tire
   puffDebt -= count * 2;
+  // Wheelspin while driving straight, like at the start, only smokes
+  const burnout = car.wheelSpeed * handling.wheelRadius > car.forward && Math.abs(car.drift) < 0.12;
   const y = model.root.position.y;
   for (let i = 0; i < 2; i++) {
     const side = i ? 0.785 : -0.785;
@@ -264,7 +413,7 @@ function emitEffects(dt: number) {
     const x = car.x + dx;
     const z = car.z + dz;
     const height = y + track.gx * dx + track.gz * dz;
-    skids.mark(i, x, height + 0.015, z, sliding * 0.62);
+    skids.mark(i, x, height + 0.015, z, burnout ? 0 : sliding * 0.62);
     for (let k = 0; k < count; k++) {
       // Spread along the distance covered this frame so there are no gaps at speed
       const back = Math.random() * dt;
@@ -289,7 +438,7 @@ function moveGhost() {
   const path = lap.best?.path;
   const at = lap.time * PATH_RATE;
   const i = Math.floor(at) * 3;
-  const show = driving && save.mode === 'race' && !!path && lap.time > 0 && i + 5 < path.length;
+  const show = driving && save.mode === 'race' && !opponents.length && !!path && lap.time > 0 && i + 5 < path.length;
   model.ghost.visible = show;
   if (!show) return;
   const f = at % 1;
@@ -379,6 +528,7 @@ const hud = {
   total: text('#total b'), combo: text('#combo strong'), multi: text('#combo em'), angle: text('#combo span'), bestCombo: text('#total i'),
   message: text('#message'), speed: text('#speed'), gear: text('#gear'), fps: text('#fps'), count: text('#count'),
   time: text('#clock b'), delta: text('#clock em'), last: text('#last'), best: text('#best'),
+  place: text('#place b'), lap: text('#place span'),
 };
 const comboBox = $('#combo');
 const linkBar = $('#link i');
@@ -409,8 +559,8 @@ function updateHud() {
     if (score.messageId !== shownMessage) {
       shownMessage = score.messageId;
       say(score.message);
-      if (score.best > save.best) {
-        save.best = score.best;
+      if (score.best > records.best) {
+        records.best = score.best;
         store(save);
       }
     }
@@ -421,7 +571,7 @@ function updateHud() {
     if (lap.improved) {
       const round = (v: number) => Math.round(v * 1000) / 1000;
       const { time, splits, path } = lap.best!;
-      save.laps[save.mode] = { time, splits: splits.map(round), path: path.map(round) };
+      records.laps[save.mode] = { time, splits: splits.map(round), path: path.map(round) };
       store(save);
     }
     say(`${lap.improved ? 'Best lap' : 'Lap'} ${formatTime(lap.last)}`);
@@ -433,6 +583,11 @@ function updateHud() {
   deltaBox.className = !lap.valid || lap.delta > 0 ? 'slower' : '';
   hud.last(lap.last ? formatTime(lap.last) : '–');
   hud.best(lap.best ? formatTime(lap.best.time) : '–');
+
+  if (opponents.length) {
+    hud.place(`${place()} / ${opponents.length + 1}`);
+    hud.lap(`Lap ${Math.min(lap.finished + 1, save.raceLaps)} of ${save.raceLaps}`);
+  }
 
   hud.count(countdown ? String(Math.ceil(countdown)) : clock < goUntil ? 'GO' : '');
   messageBox.classList.toggle('on', clock < messageUntil);
@@ -474,13 +629,14 @@ function frame(now: number) {
 
   if (driving && !paused) {
     leftover += dt;
-    while (leftover >= STEP) {
+    while (leftover >= STEP && !paused) {
       step();
       leftover -= STEP;
     }
   }
   moveGhost();
   const f = driving && !countdown ? leftover / STEP : 1;
+  moveOpponents(f, dt);
   const x = prev.x + (car.x - prev.x) * f;
   const z = prev.z + (car.z - prev.z) * f;
   const yaw = prev.yaw + (car.yaw - prev.yaw) * f;
@@ -489,7 +645,7 @@ function frame(now: number) {
   model.update(car, driving && input.brake > 0, save.mode === 'race', dt);
   if (driving && !paused) {
     emitEffects(dt);
-    audio?.update(car, onRoad);
+    audio?.update(car, onRoad && !onIce);
     hudTimer += dt;
     if (hudTimer > 0.05) {
       hudTimer = 0;
@@ -497,8 +653,10 @@ function frame(now: number) {
     }
   }
   smoke.setTime(clock);
+  if (snow) snow.mesh.visible = !track.tunnel[sample];
   moveCamera(yaw, dt);
   world.setTunnel(track.tunnel[sample] === 1, dt);
+  snow?.update(camera.position, clock);
   world.follow(model.root.position, camera.position, clock);
   renderer.render(world.scene, camera);
 
@@ -540,4 +698,4 @@ resize();
 renderer.setAnimationLoop(frame);
 
 // For testing from the browser console
-if (import.meta.env.DEV) Object.assign(window, { game: { scene: world.scene, car, keys, track, renderer, camera, score: () => score, lap: () => lap, sample: () => sample } });
+if (import.meta.env.DEV) Object.assign(window, { game: { scene: world.scene, car, keys, track, renderer, camera, score: () => score, lap: () => lap, sample: () => sample, opponents: () => opponents, skids, step } });

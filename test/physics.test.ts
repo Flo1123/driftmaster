@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { HANDLING, type Handling, type Mode } from '../src/cars';
 import { collideWalls } from '../src/collide';
 import { CarState, G, shiftGear, STEP, stepCar, type Ground, type Input } from '../src/physics';
-import { SUNSET_RING, Track } from '../src/track';
+import { TRACKS, Track } from '../src/track';
 
 const DEG = 180 / Math.PI;
 const idle: Input = { throttle: 0, brake: 0, steer: 0, handbrake: false };
-const FLAT: Ground = { grip: 1, gx: 0, gz: 0, load: 1 };
+const FLAT: Ground = { grip: 1, rough: false, icy: false, gx: 0, gz: 0, load: 1 };
 
 function run(s: CarState, h: Handling, seconds: number, input: (t: number) => Partial<Input>, each?: (t: number) => void) {
   for (let t = 0; t < seconds; t += STEP) {
@@ -177,8 +177,8 @@ describe('race mode', () => {
   });
 });
 
-describe('Sunset Ring', () => {
-  const track = new Track(SUNSET_RING);
+describe.each(TRACKS)('$title', (spec) => {
+  const track = new Track(spec);
   const { wall } = track.spec;
 
   it('has room everywhere, clears its bridge and has sane slopes', () => {
@@ -198,7 +198,7 @@ describe('Sunset Ring', () => {
       `length ${track.length.toFixed(0)} m, ${track.n} samples, clearance ${clearance.toFixed(1)} m, grade ${(max(track.grade) * 100).toFixed(1)}%, bank ${(max(track.bank) * 100).toFixed(1)}%, bridge ${track.bridge.reduce((a, b) => a + b, 0)}, tunnel ${track.tunnel.reduce((a, b) => a + b, 0)}`,
     );
     expect(clearance).toBeGreaterThan(6);
-    expect(clearance).toBeLessThan(Infinity);
+    expect(track.bridge.includes(1)).toBe(!spec.winter);
     expect(max(track.grade)).toBeLessThan(0.12);
   });
 
@@ -237,8 +237,7 @@ describe('Sunset Ring', () => {
       const aim = Math.atan2(track.x[look] - s.x, track.z[look] - s.z) - s.yaw;
       const err = Math.atan2(Math.sin(aim), Math.cos(aim));
       track.probe(s.x, s.z, idx);
-      const ground = { grip: 1, gx: track.gx, gz: track.gz, load: track.load(s.speed) };
-      stepCar(s, h, { ...idle, steer: Math.max(-1, Math.min(1, err * 5)), throttle: s.speed < limit ? 1 : 0, brake: s.speed > limit + 1 ? 1 : 0 }, ground);
+      stepCar(s, h, { ...idle, steer: Math.max(-1, Math.min(1, err * 5)), throttle: s.speed < limit ? 1 : 0, brake: s.speed > limit + 1 ? 1 : 0 }, track.ground(s.speed));
       collideWalls(s, h, track, idx);
       track.locate(s.x, s.z, idx);
       travelled += ((track.index - idx + track.n * 1.5) % track.n) - track.n / 2;
@@ -272,8 +271,7 @@ describe('Sunset Ring', () => {
         input = { throttle: random() < 0.7 ? 1 : 0, brake: random() < 0.3 ? 1 : 0, steer: Math.floor(random() * 3) - 1, handbrake: random() < 0.15, manual: random() < 0.3 };
       if (random() < 0.01) shiftGear(s, h, random() < 0.5 ? 1 : -1);
       track.probe(s.x, s.z, idx);
-      const grip = Math.abs(track.offset) < track.spec.halfWidth + 1 ? 1 : 0.68;
-      stepCar(s, h, input, { grip, gx: track.gx, gz: track.gz, load: track.load(s.speed) });
+      stepCar(s, h, input, track.ground(s.speed));
       collideWalls(s, h, track, idx);
       track.locate(s.x, s.z, idx);
       idx = track.index;

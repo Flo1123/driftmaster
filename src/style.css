@@ -28,6 +28,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; }
 #modes button:hover { background: rgb(255 241 220 / 0.16); }
 #modes button[aria-pressed='true'] { background: var(--cream); color: var(--ink); }
 #blurb { font-size: 17px; line-height: 1.35; color: var(--muted); min-height: 2.7em; }
+#tracks p { margin-top: 6px; font-size: 16px; color: var(--muted); }
 #paint { display: grid; gap: 11px; }
 fieldset { border: 0; padding: 0; }
 legend { font-size: 16px; font-weight: 600; margin-bottom: 6px; padding: 0; }
@@ -49,6 +50,9 @@ input[type='color'] { width: 30px; height: 24px; padding: 0; border: 0; backgrou
 #total b { display: block; font-size: 44px; line-height: 1; font-style: italic; }
 #total span { font-size: 17px; }
 #total i { font-style: normal; font-weight: 700; }
+#place { position: absolute; top: 24px; left: 28px; }
+#place b { display: block; font-size: 60px; line-height: 1; font-style: italic; }
+#place span { font-size: 22px; font-weight: 700; }
 #combo { position: absolute; top: 24px; left: 50%; width: 300px; margin-left: -150px; text-align: center; opacity: 0; transition: opacity 0.15s; }
 #combo.on { opacity: 1; }
 #combo strong { display: block; font-size: 68px; line-height: 1; font-style: italic; font-weight: 800; }
@@ -82,11 +86,14 @@ input[type='color'] { width: 30px; height: 24px; padding: 0; border: 0; backgrou
 dialog { margin: auto; padding: 26px 28px; border: 0; border-radius: 10px; color: var(--cream); background: rgb(35 26 38 / 0.96); }
 dialog::backdrop { background: rgb(35 26 38 / 0.55); }
 h2 { font-size: 40px; line-height: 1; font-weight: 800; font-style: italic; margin-bottom: 18px; }
-#pause { width: 320px; }
-#pause button { display: block; width: 100%; margin-top: 8px; padding: 11px 14px; font-size: 22px; font-weight: 700; text-align: left; border-radius: 6px; background: rgb(255 241 220 / 0.1); }
-#pause button:hover { background: rgb(255 241 220 / 0.2); }
-#pause #resume { background: var(--hot); color: var(--ink); }
-#pause #resume:hover { background: var(--amber); }
+#pause, #result { width: 320px; }
+#pause button, #result button { display: block; width: 100%; margin-top: 8px; padding: 11px 14px; font-size: 22px; font-weight: 700; text-align: left; border-radius: 6px; background: rgb(255 241 220 / 0.1); }
+#pause button:hover, #result button:hover { background: rgb(255 241 220 / 0.2); }
+#pause #resume, #result #again { background: var(--hot); color: var(--ink); }
+#pause #resume:hover, #result #again:hover { background: var(--amber); }
+#result ol { list-style: none; padding: 0; margin-bottom: 18px; font-size: 20px; font-variant-numeric: tabular-nums; }
+#result li { display: grid; grid-template-columns: 24px 1fr auto; padding: 5px 0; }
+#result li.you { color: var(--amber); font-weight: 700; }
 #settings { width: 460px; max-height: 92vh; }
 h3 { margin-top: 18px; font-size: 24px; font-weight: 700; }
 #settings p { margin: 4px 0 10px; font-size: 16px; color: var(--muted); }

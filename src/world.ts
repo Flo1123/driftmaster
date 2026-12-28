@@ -5,7 +5,6 @@ import type { Quality } from './save';
 import type { Track } from './track';
 
 const SUN = new THREE.Vector3(-0.62, 0.4, -0.55).normalize();
-const HAZE = 0xf3b98c;
 const TERRAIN = 1100; // side length, m
 const CELLS = 150;
 const SHADOW_SPAN = 42;
@@ -15,6 +14,38 @@ export const QUALITY: Record<Quality, { pixels: number; shadows: number; grass: 
   low: { pixels: 1, shadows: 0, grass: 0 },
   medium: { pixels: 1.35, shadows: 1024, grass: 0.5 },
   high: { pixels: 1.75, shadows: 2048, grass: 0.85 },
+};
+
+type RGB = [number, number, number];
+interface Look {
+  haze: number;
+  sky: { low: RGB; middle: RGB; high: RGB; glow: RGB; sun: RGB };
+  below: number; // ground in the reflections
+  skyLight: [sky: number, ground: number, intensity: number];
+  sunLight: [color: number, intensity: number];
+  asphalt: RGB;
+  soil: RGB; // multiplies the ground texture beside the road
+  hills: number;
+}
+const SUNSET: Look = {
+  haze: 0xf3b98c,
+  sky: { low: [0.9, 0.49, 0.265], middle: [0.62, 0.36, 0.4], high: [0.12, 0.22, 0.46], glow: [1, 0.55, 0.22], sun: [9, 6.5, 3.6] },
+  below: 0x4a3a33,
+  skyLight: [0xb9b4e0, 0x7a5a3c, 1.5],
+  sunLight: [0xffc48a, 3.4],
+  asphalt: [92, 87, 92],
+  soil: [1.75, 1.2, 1.45], // dry earth
+  hills: 0x8b6a5c,
+};
+const WINTER: Look = {
+  haze: 0xc3d2e4,
+  sky: { low: [0.56, 0.66, 0.8], middle: [0.36, 0.5, 0.7], high: [0.12, 0.25, 0.5], glow: [0.5, 0.42, 0.3], sun: [6, 5.4, 4.4] },
+  below: 0x9fb0c4,
+  skyLight: [0xb4cdf0, 0x8fa0b8, 1.35],
+  sunLight: [0xffe6c8, 2.3],
+  asphalt: [92, 93, 97],
+  soil: [0.6, 0.61, 0.64], // slush
+  hills: 0xc6d4e6,
 };
 
 /** Small seeded random generator so the scenery is the same every visit. */
@@ -34,23 +65,24 @@ function tint(g: THREE.BufferGeometry, color: THREE.ColorRepresentation) {
   return n.setAttribute('color', new THREE.BufferAttribute(a, 3));
 }
 
-function skyDome() {
+function skyDome({ sky }: Look) {
+  const color = (c: RGB) => ({ value: new THREE.Vector3(...c) });
   return new THREE.Mesh(
     new THREE.SphereGeometry(1200, 32, 16),
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
-      uniforms: { sun: { value: SUN } },
+      uniforms: { sun: { value: SUN }, low: color(sky.low), middle: color(sky.middle), high: color(sky.high), glow: color(sky.glow), disc: color(sky.sun) },
       vertexShader: `varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: `
-        varying vec3 d; uniform vec3 sun;
+        varying vec3 d; uniform vec3 sun; uniform vec3 low; uniform vec3 middle; uniform vec3 high; uniform vec3 glow; uniform vec3 disc;
         void main() {
           vec3 n = normalize(d);
           float h = max(n.y, 0.0);
-          vec3 c = mix(vec3(0.90, 0.49, 0.265), vec3(0.62, 0.36, 0.40), smoothstep(0.0, 0.22, h));
-          c = mix(c, vec3(0.12, 0.22, 0.46), smoothstep(0.12, 0.75, h));
+          vec3 c = mix(low, middle, smoothstep(0.0, 0.22, h));
+          c = mix(c, high, smoothstep(0.12, 0.75, h));
           float s = max(dot(n, sun), 0.0);
-          c += vec3(1.0, 0.55, 0.22) * (pow(s, 6.0) * 0.28 + pow(s, 60.0) * 0.5) + vec3(9.0, 6.5, 3.6) * smoothstep(0.9988, 0.9994, s);
+          c += glow * (pow(s, 6.0) * 0.28 + pow(s, 60.0) * 0.5) + disc * smoothstep(0.9988, 0.9994, s);
           float band = sin(n.x * 9.0 + n.y * 46.0) + sin(n.z * 13.0 - n.y * 71.0 + 1.7);
           c = mix(c, c * 1.25 + vec3(0.09, 0.04, 0.02), smoothstep(0.7, 1.7, band) * smoothstep(0.04, 0.14, h) * smoothstep(0.5, 0.2, h) * 0.6);
           gl_FragColor = vec4(c, 1.0);
@@ -148,25 +180,78 @@ function ribbon(
   return g;
 }
 
+/** Paints the ice fields into the road surface. A separate sheet on top would flicker in the distance. */
+function addIce(track: Track, road: THREE.BufferGeometry, material: THREE.Material) {
+  const { halfWidth: hw } = track.spec;
+  const ice: number[] = []; // offset from the centre line, right and left edge of the ice
+  for (let i = 0; i < track.n; i++) {
+    const j = (i + 1) % track.n;
+    // Same order as the triangles in ribbon()
+    for (const [k, o] of [[i, -hw], [j, -hw], [i, hw], [j, -hw], [j, hw], [i, hw]]) ice.push(o, track.iceRight[k], track.iceLeft[k]);
+  }
+  road.setAttribute('ice', new THREE.Float32BufferAttribute(ice, 3));
+  const map = { value: iceTexture() };
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.iceMap = map;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 ice; varying vec3 vIce; varying vec2 vIceUv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvIce = ice; vIceUv = position.xz / 9.0;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D iceMap; varying vec3 vIce; varying vec2 vIceUv;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float frozen = smoothstep(0.0, 0.6, min(vIce.x - vIce.y, vIce.z - vIce.x));
+        diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(iceMap, vIceUv).rgb, frozen * 0.9);`)
+      // Mirrors the sky when seen at a flat angle
+      .replace('#include <opaque_fragment>', `float graze = pow(1.0 - max(dot(normalize(vViewPosition), normal), 0.0), 5.0);
+        outgoingLight = mix(outgoingLight, vec3(0.42, 0.66, 0.88), frozen * graze * 0.55);
+        #include <opaque_fragment>`);
+  };
+}
+
+function iceTexture() {
+  const t = noiseTexture([92, 158, 200], 10, 512, 90);
+  const ctx = (t.image as HTMLCanvasElement).getContext('2d')!;
+  const rnd = seeded(31);
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 46; i++) {
+    let [x, y, a] = [40 + rnd() * 432, 40 + rnd() * 432, rnd() * Math.PI * 2];
+    ctx.strokeStyle = `rgba(244,251,255,${0.25 + rnd() * 0.5})`;
+    ctx.lineWidth = 0.8 + rnd() * 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    for (let k = 0; k < 6; k++) {
+      a += (rnd() - 0.5) * 1.1;
+      ctx.lineTo((x += Math.cos(a) * 16), (y += Math.sin(a) * 16));
+    }
+    ctx.stroke();
+  }
+  return t;
+}
+
 export class World {
   readonly scene = new THREE.Scene();
-  private readonly grass: Grass;
+  private readonly look: Look;
+  private readonly grass?: Grass;
   private readonly heights = new Float32Array((CELLS + 1) ** 2);
-  private readonly sky = skyDome();
-  private readonly skyLight = new THREE.HemisphereLight(0xb9b4e0, 0x7a5a3c, 1.5);
-  private readonly sunLight = new THREE.DirectionalLight(0xffc48a, 3.4);
+  private readonly sky: THREE.Mesh;
+  private readonly skyLight: THREE.HemisphereLight;
+  private readonly sunLight: THREE.DirectionalLight;
   private readonly right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN).normalize();
   private readonly up = new THREE.Vector3().crossVectors(SUN, this.right);
 
   constructor(renderer: THREE.WebGLRenderer, private readonly track: Track) {
     const { scene } = this;
-    scene.fog = new THREE.Fog(HAZE, 160, 880);
+    const look = (this.look = track.spec.winter ? WINTER : SUNSET);
+    this.sky = skyDome(look);
+    this.skyLight = new THREE.HemisphereLight(...look.skyLight);
+    this.sunLight = new THREE.DirectionalLight(...look.sunLight);
+    scene.fog = new THREE.Fog(look.haze, 160, 880);
 
     // Reflections come from the sky, rendered once
     const envScene = new THREE.Scene();
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(1100, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x4a3a33 }));
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(1100, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: look.below }));
     ground.position.y = -30;
-    envScene.add(skyDome(), ground);
+    envScene.add(skyDome(look), ground);
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(envScene, 0, 1, 2000).texture;
     scene.environmentIntensity = 0.9;
@@ -184,8 +269,10 @@ export class World {
     scene.add(this.sky, sun, sun.target, this.skyLight);
 
     this.addGround();
-    this.grass = new Grass(track, seeded(23), (x, z) => this.terrainAt(x, z));
-    scene.add(this.grass.group);
+    if (!track.spec.winter) {
+      this.grass = new Grass(track, seeded(23), (x, z) => this.terrainAt(x, z));
+      scene.add(this.grass.group);
+    }
     this.addTrackside();
     this.addTrees();
     this.addHills();
@@ -200,19 +287,19 @@ export class World {
       shadow.map?.dispose();
       shadow.map = null;
     }
-    this.grass.setDensity(grass);
+    this.grass?.setDensity(grass);
   }
 
   /** Dims the ambient light while the car is in the tunnel. */
   setTunnel(inside: boolean, dt: number) {
     const k = 1 - Math.exp(-5 * dt);
-    this.skyLight.intensity += ((inside ? 0.6 : 1.5) - this.skyLight.intensity) * k;
+    this.skyLight.intensity += ((inside ? 0.6 : this.look.skyLight[2]) - this.skyLight.intensity) * k;
     this.scene.environmentIntensity += ((inside ? 0.45 : 0.9) - this.scene.environmentIntensity) * k;
   }
 
   /** Keeps the grass and the sky centred on the camera and the shadow map on the car. */
   follow(car: THREE.Vector3, camera: THREE.Vector3, time: number) {
-    this.grass.update(camera, time);
+    this.grass?.update(camera, time);
     this.sky.position.copy(camera);
     // Snap to whole shadow texels, otherwise shadow edges shimmer while driving
     const texel = (SHADOW_SPAN * 2) / this.sunLight.shadow.mapSize.x;
@@ -283,7 +370,8 @@ export class World {
   private addGround() {
     const { track } = this;
     const { halfWidth: hw, wall } = track.spec;
-    const grass = new THREE.MeshLambertMaterial({ map: grassTexture(seeded(17)), vertexColors: true });
+    const { winter } = track.spec;
+    const grass = new THREE.MeshLambertMaterial({ map: winter ? noiseTexture([214, 223, 236], 14, 512, 40) : grassTexture(seeded(17)), vertexColors: true });
     const plane = new THREE.PlaneGeometry(TERRAIN, TERRAIN, CELLS, CELLS).rotateX(-Math.PI / 2);
     const p = plane.attributes.position;
     const tone: number[] = [];
@@ -291,16 +379,19 @@ export class World {
       const [x, z] = [p.getX(i), p.getZ(i)];
       p.setY(i, (this.heights[i] = this.groundHeight(x, z)));
       const v = 0.93 + 0.13 * patchiness(x * 0.45, z * 0.45);
-      tone.push(v * 1.03, v, v * 0.94);
+      if (winter) tone.push(v, v, v);
+      else tone.push(v * 1.03, v, v * 0.94);
       plane.attributes.uv.setXY(i, x / 5.3, z / 5.3);
     }
     plane.setAttribute('color', new THREE.Float32BufferAttribute(tone, 3));
     plane.computeVertexNormals();
     this.flat(plane, grass, 0);
-    this.flat(vergeGeometry(track), grass.clone(), 1);
+    this.flat(vergeGeometry(track, new THREE.Color(...this.look.soil)), grass.clone(), 1);
 
-    const road = new THREE.MeshLambertMaterial({ map: noiseTexture([92, 87, 92], 34, 512, 60) });
-    this.flat(ribbon(track, [-hw, 0], [hw, 0]), road, 2);
+    const road = new THREE.MeshLambertMaterial({ map: noiseTexture(this.look.asphalt, 34, 512, 60) });
+    const surface = ribbon(track, [-hw, 0], [hw, 0]);
+    if (track.spec.ice.length) addIce(track, surface, road);
+    this.flat(surface, road, 2);
 
     const cream = new THREE.Color(0xf4e6cf);
     const coral = new THREE.Color(0xe2492f);
@@ -316,11 +407,20 @@ export class World {
       ribbon(track, [hw - 0.1, 0], [hw + 1, 0.02], kerb),
       ribbon(track, [-hw - 1, 0.02], [0.1 - hw, 0], kerb),
     ];
-    // Checkered start line
+    // Checkered start line. The road is still banked here, so every corner of a tile goes down to its surface
+    const at = 3;
+    const spacing = track.length / track.n;
     for (let row = 0; row < 3; row++)
       for (let k = 0; k < 15; k++) {
         const g = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(k - 7, 0, row - 1);
-        marks.push(this.place(tint(g, (row + k) & 1 ? 0xf4e6cf : 0x1c181f), 3));
+        const v = g.attributes.position;
+        for (let c = 0; c < v.count; c++) {
+          const next = at + Math.sign(v.getZ(c));
+          const surface = (i: number) => track.y[i] + track.bank[i] * v.getX(c);
+          const f = Math.abs(v.getZ(c)) / spacing;
+          v.setY(c, surface(at) + (surface(next) - surface(at)) * f - track.y[at] + 0.01);
+        }
+        marks.push(this.place(tint(g, (row + k) & 1 ? 0xf4e6cf : 0x1c181f), at));
       }
     marks.forEach((g) => g.deleteAttribute('uv'));
     this.flat(mergeGeometries(marks), new THREE.MeshLambertMaterial({ vertexColors: true }), 3);
@@ -494,12 +594,22 @@ export class World {
   private addTrees() {
     const { track } = this;
     const rnd = seeded(11);
+    const { winter } = track.spec;
     const pine = mergeGeometries([
       tint(new THREE.CylinderGeometry(0.16, 0.24, 1.6, 5).translate(0, 0.8, 0), 0x5a3a2c),
       tint(new THREE.ConeGeometry(1.7, 3, 7).translate(0, 2.7, 0), 0x4b6238),
       tint(new THREE.ConeGeometry(1.3, 2.6, 7).translate(0, 4.4, 0), 0x587040),
       tint(new THREE.ConeGeometry(0.85, 2.2, 7).translate(0, 6, 0), 0x688048),
     ]);
+    // Snow lies on the upper part of every layer
+    const snowyPine = (green: number, cover: number) =>
+      mergeGeometries([
+        tint(new THREE.CylinderGeometry(0.16, 0.24, 1.6, 5).translate(0, 0.8, 0), 0x4a3a34),
+        ...[[1.7, 3, 2.7], [1.3, 2.6, 4.4], [0.85, 2.2, 6]].flatMap(([r, h, y]) => [
+          tint(new THREE.ConeGeometry(r, h, 7).translate(0, y, 0), green),
+          tint(new THREE.ConeGeometry(r * cover, h * cover, 7).translate(0, y + (h * (1 - cover)) / 2 + 0.12, 0), 0xdde7f3),
+        ]),
+      ]);
     const round = mergeGeometries([
       tint(new THREE.CylinderGeometry(0.2, 0.3, 2.4, 5).translate(0, 1.2, 0), 0x5a3a2c),
       tint(new THREE.IcosahedronGeometry(1.9, 1).scale(1, 0.85, 1).translate(0, 3.7, 0), 0xc47a34),
@@ -521,7 +631,7 @@ export class World {
     const q = new THREE.Quaternion();
     const yAxis = new THREE.Vector3(0, 1, 0);
     const shade = new THREE.Color();
-    [pine, round].forEach((g, type) => {
+    (winter ? [snowyPine(0x3d5648, 0.72), snowyPine(0x47604f, 0.9)] : [pine, round]).forEach((g, type) => {
       const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
       const cells = Map.groupBy(spots.filter((_, i) => (i % 3 === 0 ? 1 : 0) === type), ([x, z]) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`);
       for (const mine of cells.values()) {
@@ -557,6 +667,6 @@ export class World {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setIndex(index);
-    this.scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0x8b6a5c, flatShading: true, side: THREE.DoubleSide })));
+    this.scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: this.look.hills, flatShading: true, side: THREE.DoubleSide })));
   }
 }

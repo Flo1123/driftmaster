@@ -18,6 +18,8 @@ export interface Input {
 /** What the car stands on. */
 export interface Ground {
   grip: number; // 1 = asphalt
+  rough: boolean; // grass or deep snow, slows the car down
+  icy: boolean;
   gx: number; // slope of the road surface along world x and z
   gz: number;
   load: number; // how hard the car is pressed down: below 1 over crests, above 1 in dips
@@ -166,7 +168,7 @@ export function stepCar(s: CarState, h: Handling, input: Input, ground: Ground, 
   s.wheelSpeed = approach(s.wheelSpeed, 0, (brakeTorque * dt) / inertia);
 
   // --- Sum up
-  const drag = h.drag * speed + 14 + (ground.grip < 1 ? 130 : 0);
+  const drag = h.drag * speed + 14 + (ground.rough ? 130 : 0);
   const axBody = (fxFront + fxRear - drag * vx) / h.mass;
   const ayBody = (fyFront + fyRear - drag * vy * 0.4) / h.mass;
   s.vx += (axBody * sin + ayBody * cos - G * ground.gx) * dt;

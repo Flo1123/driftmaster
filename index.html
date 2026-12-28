@@ -12,6 +12,7 @@
 
     <div id="hud" hidden>
       <div id="total"><b>0</b><span>Best combo <i>0</i></span></div>
+      <div id="place"><b></b><span></span></div>
       <div id="combo">
         <strong></strong>
         <div><em></em><span></span></div>
@@ -40,6 +41,30 @@
         <button data-mode="race">Race</button>
       </div>
       <p id="blurb"></p>
+      <fieldset id="tracks">
+        <legend>Track</legend>
+        <div class="row"></div>
+        <p></p>
+      </fieldset>
+      <fieldset id="opponents">
+        <legend>Opponents</legend>
+        <div class="row">
+          <label><input type="radio" name="opponents" value="off" /><span class="chip">Off</span></label>
+          <label><input type="radio" name="opponents" value="easy" /><span class="chip">Easy</span></label>
+          <label><input type="radio" name="opponents" value="medium" /><span class="chip">Medium</span></label>
+          <label><input type="radio" name="opponents" value="hard" /><span class="chip">Hard</span></label>
+        </div>
+      </fieldset>
+      <fieldset id="laps">
+        <legend>Laps</legend>
+        <div class="row">
+          <label><input type="radio" name="laps" value="1" /><span class="chip">1</span></label>
+          <label><input type="radio" name="laps" value="2" /><span class="chip">2</span></label>
+          <label><input type="radio" name="laps" value="3" /><span class="chip">3</span></label>
+          <label><input type="radio" name="laps" value="5" /><span class="chip">5</span></label>
+          <label><input type="radio" name="laps" value="10" /><span class="chip">10</span></label>
+        </div>
+      </fieldset>
       <form id="paint"></form>
       <fieldset id="gearbox">
         <legend>Gearbox</legend>
@@ -58,6 +83,13 @@
       <button id="restart">Restart</button>
       <button class="settings">Settings and controls</button>
       <button id="exit">Exit to garage</button>
+    </dialog>
+
+    <dialog id="result" aria-label="Race result">
+      <h2></h2>
+      <ol></ol>
+      <button id="again" autofocus>Race again</button>
+      <button id="leave">Exit to garage</button>
     </dialog>
 
     <dialog id="settings" aria-label="Settings and controls">

@@ -1,19 +1,36 @@
-import { G } from './physics';
+import { G, type Ground } from './physics';
 
 // A track is a list of corners [x, z, radius, height] joined by straights. Add another entry to add a map.
 // Where it crosses itself, the higher part becomes a bridge.
 
 export interface TrackSpec {
-  name: string;
+  name: string; // records are saved under this name, so change it when the layout changes
+  title: string;
+  blurb: string;
+  winter: boolean;
+  grip: number; // of the road, 1 = warm asphalt
   /** The start line is on the straight after the first corner. */
   corners: [x: number, z: number, radius: number, height: number][];
   halfWidth: number;
   wall: number; // distance from centre line to barrier
-  tunnel: { after: number; from: number; to: number }; // metres after the end of that corner
+  tunnel: Stretch;
+  /** Ice fields, between two sideways offsets from the centre line (positive = left). */
+  ice: (Stretch & { right: number; left: number })[];
+}
+
+/** Part of the track, in metres after the end of a corner. */
+interface Stretch {
+  after: number;
+  from: number;
+  to: number;
 }
 
 export const SUNSET_RING: TrackSpec = {
   name: 'Sunset Ring 2',
+  title: 'Sunset Ring',
+  blurb: 'Warm asphalt, a bridge and a tunnel.',
+  winter: false,
+  grip: 1,
   halfWidth: 7.5,
   wall: 13,
   corners: [
@@ -31,7 +48,47 @@ export const SUNSET_RING: TrackSpec = {
     [-272, -92, 34, 4],
   ],
   tunnel: { after: 4, from: -14, to: 58 },
+  ice: [],
 };
+
+export const FROST_RING: TrackSpec = {
+  name: 'Frost Ring 1',
+  title: 'Frost Ring',
+  blurb: 'Cold asphalt between snow banks. Brake before the ice, not on it.',
+  winter: true,
+  grip: 0.86,
+  halfWidth: 7.5,
+  wall: 13,
+  corners: [
+    [-240, -170, 46, 2],
+    [170, -170, 60, 3],
+    [262, -40, 44, 9],
+    [150, 40, 40, 15],
+    [212, 190, 46, 21],
+    [30, 214, 44, 23],
+    [-10, 70, 38, 17],
+    [-112, 62, 38, 14],
+    [-140, 206, 42, 12],
+    [-276, 180, 44, 7],
+    [-236, 10, 60, 4],
+  ],
+  tunnel: { after: 5, from: 10, to: 62 },
+  ice: [
+    { after: 0, from: 190, to: 232, right: -8, left: 1 },
+    { after: 1, from: 18, to: 50, right: -1, left: 8 },
+    { after: 2, from: 16, to: 52, right: -8, left: 0.5 },
+    { after: 3, from: 30, to: 76, right: -3.5, left: 3.5 },
+    { after: 4, from: 40, to: 82, right: -1, left: 8 },
+    { after: 7, from: 24, to: 56, right: -8, left: 1 },
+    { after: 9, from: 20, to: 84, right: -8, left: 8 },
+    { after: 10, from: 22, to: 60, right: -8, left: 0 },
+  ],
+};
+
+export const TRACKS = [SUNSET_RING, FROST_RING];
+
+const ICE_GRIP = 0.34;
+const VERGE_GRIP = 0.68; // share of the road's grip that is left beside it
 
 const SPACING = 2.5;
 const BANKING = 2.6; // slope per 1/m of curvature
@@ -48,6 +105,8 @@ export class Track {
   bank: Float32Array; // sideways slope, height gained per metre to the left
   bridge: Uint8Array;
   tunnel: Uint8Array;
+  iceRight: Float32Array; // edges of the ice field, both 0 where there is none
+  iceLeft: Float32Array;
   length = 0;
   // Result of the last locate() or probe() call
   index = 0;
@@ -149,6 +208,21 @@ export class Track {
       }
     const { after, from, to } = spec.tunnel;
     for (let d = from; d <= to; d += SPACING) this.tunnel[wrap(cornerEnd[after] + Math.round(d / SPACING))] = 1;
+
+    this.iceRight = array();
+    this.iceLeft = array();
+    for (const { after, from, to, right, left } of spec.ice) {
+      const steps = Math.round((to - from) / SPACING);
+      for (let k = 1; k < steps; k++) {
+        const i = wrap(cornerEnd[after] + Math.round(from / SPACING) + k);
+        // Round at both ends, with uneven edges
+        const taper = Math.min(1, Math.sin((Math.PI * k) / steps) * 1.6) ** 0.5;
+        const middle = (left + right) / 2;
+        const half = ((left - right) / 2) * taper;
+        this.iceRight[i] = middle - half + 0.45 * Math.sin(k * 1.1 + after) * taper;
+        this.iceLeft[i] = middle + half + 0.45 * Math.sin(k * 0.8 + after * 2) * taper;
+      }
+    }
   }
 
   /** Nearest centre-line sample. Searches near `hint`, or everywhere when hint < 0. */
@@ -188,6 +262,21 @@ export class Track {
     this.gx = grade * sin + bank * cos;
     this.gz = grade * cos - bank * sin;
     this.dip = mix(this.bend);
+  }
+
+  /** Whether there is ice at this offset, between sample i (whole) and the next or previous one (along). */
+  icy(i: number, offset: number, along = 0) {
+    const j = (i + (along < 0 ? -1 : 1) + this.n) % this.n;
+    const t = Math.abs(along);
+    const mix = (a: Float32Array) => a[i] + (a[j] - a[i]) * t;
+    return offset > mix(this.iceRight) && offset < mix(this.iceLeft);
+  }
+
+  /** What a car at this speed stands on, from the last probe(). */
+  ground(speed: number): Ground {
+    const rough = Math.abs(this.offset) >= this.spec.halfWidth + 1;
+    const icy = !rough && this.icy(this.index, this.offset, this.along);
+    return { grip: icy ? ICE_GRIP : this.spec.grip * (rough ? VERGE_GRIP : 1), rough, icy, gx: this.gx, gz: this.gz, load: this.load(speed) };
   }
 
   /** Share of its weight the car presses on the road at this speed, from the last probe(). */

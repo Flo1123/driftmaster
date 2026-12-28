@@ -117,6 +117,12 @@ export class Skids {
     this.mesh.renderOrder = 4;
   }
 
+  clear() {
+    this.next = 0;
+    this.mesh.geometry.setDrawRange(0, 0);
+    for (const p of this.last) p.on = false;
+  }
+
   mark(tire: number, x: number, y: number, z: number, strength: number) {
     const p = this.last[tire];
     if (strength <= 0) {
@@ -157,5 +163,51 @@ export class Skids {
     p.lz = z + nz;
     p.rx = x - nx;
     p.rz = z - nz;
+  }
+}
+
+const FLAKES = 2600;
+const BOX = 44; // the flakes fill a box this big around the camera, m
+
+/** Snowfall. The box follows the camera, flakes that leave on one side come back in on the other. */
+export class Snow {
+  readonly mesh: THREE.Points;
+  private readonly uniforms = { time: { value: 0 }, eye: { value: new THREE.Vector3() }, size: { value: 1 } };
+
+  constructor() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from({ length: FLAKES * 3 }, () => Math.random() * BOX), 3));
+    this.mesh = new THREE.Points(
+      g,
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        uniforms: this.uniforms,
+        vertexShader: `
+          uniform float time; uniform vec3 eye; uniform float size; varying float a;
+          void main() {
+            vec3 p = position + vec3(sin(time * 0.7 + position.z) * 0.5 + time * 0.9, -time * (1.6 + fract(position.x * 7.0)), sin(time * 0.6 + position.x) * 0.5);
+            p = eye + mod(p - eye, ${BOX.toFixed(1)}) - ${(BOX / 2).toFixed(1)};
+            vec4 view = viewMatrix * vec4(p, 1.0);
+            // Nothing right in front of the eye, that would be inside the car
+            a = 0.8 * smoothstep(1.8, 4.0, -view.z) * smoothstep(${(BOX / 2).toFixed(1)}, 10.0, -view.z);
+            gl_Position = projectionMatrix * view;
+            gl_PointSize = size * (0.03 + 0.03 * fract(position.y * 3.0)) * projectionMatrix[1][1] / max(1.0, -view.z);
+          }`,
+        fragmentShader: `
+          varying float a;
+          void main() {
+            gl_FragColor = vec4(1.0, 1.0, 1.0, a * smoothstep(0.5, 0.2, length(gl_PointCoord - 0.5)));
+          }`,
+      }),
+    );
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 11;
+    this.mesh.onBeforeRender = (renderer) => (this.uniforms.size.value = renderer.domElement.height / 2);
+  }
+
+  update(eye: THREE.Vector3, time: number) {
+    this.uniforms.eye.value.copy(eye);
+    this.uniforms.time.value = time;
   }
 }

@@ -44,3 +44,43 @@ export function collideWalls(s: CarState, h: Handling, track: Track, hint: numbe
   }
   return hit;
 }
+
+const RADIUS = 0.92;
+const DISCS = [-1.36, -0.68, 0, 0.68, 1.36]; // a car seen from above is this row of discs, m from its middle
+
+/** Pushes two cars apart. Returns the impact speed in m/s, 0 if they didn't touch. */
+export function collideCars(a: CarState, b: CarState, h: Handling): number {
+  if ((a.x - b.x) ** 2 + (a.z - b.z) ** 2 > 25) return 0;
+  let gap = Infinity;
+  let [px, pz, qx, qz] = [0, 0, 0, 0];
+  for (const i of DISCS)
+    for (const j of DISCS) {
+      const [ax, az] = [a.x + Math.sin(a.yaw) * i, a.z + Math.cos(a.yaw) * i];
+      const [bx, bz] = [b.x + Math.sin(b.yaw) * j, b.z + Math.cos(b.yaw) * j];
+      const d = Math.hypot(ax - bx, az - bz);
+      if (d < gap) [gap, px, pz, qx, qz] = [d, ax, az, bx, bz];
+    }
+  const depth = RADIUS * 2 - gap;
+  if (depth <= 0) return 0;
+  // Normal points from b to a
+  const nx = gap > 1e-6 ? (px - qx) / gap : 1;
+  const nz = gap > 1e-6 ? (pz - qz) / gap : 0;
+  a.x += (nx * depth) / 2;
+  a.z += (nz * depth) / 2;
+  b.x -= (nx * depth) / 2;
+  b.z -= (nz * depth) / 2;
+  // Same impulse on both cars where they touch, see collideWalls()
+  const [cx, cz] = [(px + qx) / 2, (pz + qz) / 2];
+  const armA = (cz - a.z) * nx - (cx - a.x) * nz;
+  const armB = (cz - b.z) * nx - (cx - b.x) * nz;
+  const vn = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz + a.yawRate * armA - b.yawRate * armB;
+  if (vn >= 0) return 0;
+  const j = (-1.2 * vn) / (2 / h.mass + (armA ** 2 + armB ** 2) / h.inertia);
+  a.vx += (j * nx) / h.mass;
+  a.vz += (j * nz) / h.mass;
+  a.yawRate += (j * armA) / h.inertia;
+  b.vx -= (j * nx) / h.mass;
+  b.vz -= (j * nz) / h.mass;
+  b.yawRate -= (j * armB) / h.inertia;
+  return -vn;
+}

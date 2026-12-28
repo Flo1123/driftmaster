@@ -48,13 +48,12 @@ export const patchiness = (x: number, z: number) =>
 export const paved = (track: Track, i: number) => track.bridge[i] || track.tunnel[i];
 
 /** Mown strip between the road and the barriers. */
-export function vergeGeometry(track: Track) {
+export function vergeGeometry(track: Track, soil: THREE.Color) {
   const { halfWidth: hw, wall } = track.spec;
   const pos: number[] = [];
   const uv: number[] = [];
   const col: number[] = [];
   const index: number[] = [];
-  const soil = new THREE.Color(1.75, 1.2, 1.45); // multiplies the green texture into dry earth
   const c = new THREE.Color();
   const across = [hw, hw + 0.35, hw + 0.9, hw + 1.7, (hw + wall) / 2 + 0.6, wall - 0.7, wall];
   for (const side of [1, -1])
